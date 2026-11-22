@@ -1,0 +1,17 @@
+{
+  "name": "Student Expense Tracker",
+  "short_name": "Expenses",
+  "description": "Track daily, weekly, monthly, and yearly student spending with budget alerts.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

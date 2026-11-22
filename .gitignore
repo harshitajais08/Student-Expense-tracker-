@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.tools/
+data/tasks.json.corrupt-*
+.DS_Store

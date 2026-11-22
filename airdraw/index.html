@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#080b14" />
+    <meta
+      name="description"
+      content="AirDraw — draw on your screen with your index finger using just a webcam. Hand tracking runs entirely in your browser."
+    />
+    <title>AirDraw — Draw in thin air</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9C%8B%EF%B8%8F%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">✋</div>
+          <div class="brand-copy">
+            <h1>AirDraw</h1>
+            <p>Draw in thin air with your finger</p>
+          </div>
+          <span class="edition-tag">Browser Edition</span>
+        </div>
+
+        <div class="top-actions">
+          <button class="status-pill" id="statusPill" type="button" title="Camera access settings">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText">Camera off</span>
+            <span class="status-gear">⚙</span>
+          </button>
+          <button class="ghost-btn" id="helpBtn" type="button">How it works</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="board-section">
+          <div class="section-head">
+            <div>
+              <h2>Canvas</h2>
+              <p id="canvasHint">Show your index finger to the camera and start drawing</p>
+            </div>
+            <span class="stroke-count" id="strokeCount">0 strokes</span>
+          </div>
+
+          <div class="canvas-wrap" id="canvasWrap">
+            <canvas id="drawCanvas"></canvas>
+            <canvas id="cursorCanvas"></canvas>
+
+            <div class="empty-hint" id="emptyHint" aria-hidden="true">
+              <div class="empty-icon">☝️</div>
+              <strong>Your canvas is waiting</strong>
+              <span>Raise one finger to start drawing</span>
+            </div>
+
+            <div class="start-overlay" id="startOverlay">
+              <div class="start-card">
+                <div class="start-emoji">👋</div>
+                <h3>Ready to draw in thin air?</h3>
+                <p>Allow camera access, then use your index finger as a brush. Everything stays on your device.</p>
+                <button class="primary-btn" id="startBtn" type="button">
+                  <span>Start camera</span>
+                  <span class="btn-arrow">→</span>
+                </button>
+                <button class="text-btn" id="mouseOnlyBtn" type="button">Or try it with my mouse first</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="camera-dock">
+            <div class="camera-card">
+              <div class="cam-head">
+                <div class="cam-head-left">
+                  <span class="live-dot" id="liveDot"></span>
+                  <span>Live camera</span>
+                </div>
+                <span class="gesture-badge" id="gestureBadge">No hand</span>
+              </div>
+              <div class="cam-view" id="camView">
+                <video id="camera" playsinline muted autoplay></video>
+                <canvas id="handOverlay"></canvas>
+                <div class="cam-placeholder" id="camPlaceholder">
+                  <span>📷</span>
+                  <p>Camera is off</p>
+                </div>
+              </div>
+              <div class="cam-foot">
+                <span id="fpsLabel">— fps</span>
+                <span>Private · processed locally</span>
+              </div>
+            </div>
+
+            <div class="tip-card">
+              <h3>Hand gestures</h3>
+              <div class="tip-row">
+                <span class="tip-icon">☝️</span>
+                <div><strong>Index finger up</strong><p>Draw on the canvas</p></div>
+              </div>
+              <div class="tip-row">
+                <span class="tip-icon">✌️</span>
+                <div><strong>Index + middle up</strong><p>Pick a tool — pinch or hover to select</p></div>
+              </div>
+              <div class="tip-row">
+                <span class="tip-icon">✊</span>
+                <div><strong>Closed fist</strong><p>Pause drawing</p></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="control-panel">
+          <div class="panel-block">
+            <div class="panel-title"><span>🎨</span> Colors & tools</div>
+            <div class="swatches" id="swatches">
+              <button class="swatch active" data-tool="color:ink" style="--swatch:#20243a" type="button" title="Ink (1)" aria-label="Ink"></button>
+              <button class="swatch" data-tool="color:red" style="--swatch:#ef4444" type="button" title="Red (2)" aria-label="Red"></button>
+              <button class="swatch" data-tool="color:blue" style="--swatch:#3b82f6" type="button" title="Blue (3)" aria-label="Blue"></button>
+              <button class="swatch" data-tool="color:green" style="--swatch:#10b981" type="button" title="Green (4)" aria-label="Green"></button>
+              <button class="swatch" data-tool="color:orange" style="--swatch:#f59e0b" type="button" title="Orange (5)" aria-label="Orange"></button>
+            </div>
+            <button class="tool-btn" data-tool="eraser" type="button">
+              <span class="tool-emoji">🧽</span><span>Eraser</span><kbd>E</kbd>
+            </button>
+          </div>
+
+          <div class="panel-block">
+            <div class="panel-title"><span>🖌️</span> Brush size</div>
+            <div class="brush-row">
+              <input id="brushSize" type="range" min="2" max="32" value="7" aria-label="Brush size" />
+              <span class="brush-value" id="brushValue">7 px</span>
+            </div>
+            <div class="brush-preview"><span id="brushDot"></span></div>
+          </div>
+
+          <div class="panel-block">
+            <div class="panel-title"><span>⚡</span> Actions</div>
+            <div class="action-grid">
+              <button class="action-btn" data-tool="undo" type="button"><span>↶</span> Undo <kbd>⌘Z</kbd></button>
+              <button class="action-btn" data-tool="redo" type="button"><span>↷</span> Redo <kbd>⇧⌘Z</kbd></button>
+              <button class="action-btn" data-tool="clear" type="button"><span>🗑️</span> Clear</button>
+              <button class="action-btn" data-tool="save" type="button"><span>💾</span> Save PNG</button>
+            </div>
+          </div>
+
+          <div class="panel-block">
+            <div class="panel-title"><span>⚙️</span> Settings</div>
+            <div class="perm-box">
+              <div class="perm-row">
+                <span>Camera permission</span>
+                <span class="perm-badge" id="permissionBadge">Not checked</span>
+              </div>
+              <button class="tool-btn" data-tool="camera" type="button">
+                <span class="tool-emoji">🎥</span><span>Camera access settings</span>
+              </button>
+              <p class="perm-hint" id="permHint">Click to see how to allow your webcam.</p>
+            </div>
+            <label class="toggle-row">
+              <span>Tracking engine</span>
+              <select id="delegateSelect" class="mini-select" aria-label="Tracking engine">
+                <option value="GPU">GPU · fast</option>
+                <option value="CPU">CPU · steady</option>
+              </select>
+            </label>
+            <label class="toggle-row">
+              <span>Mirror camera view</span>
+              <input type="checkbox" id="mirrorToggle" checked /><span class="switch"></span>
+            </label>
+            <label class="toggle-row">
+              <span>Draw with mouse too</span>
+              <input type="checkbox" id="mouseToggle" checked /><span class="switch"></span>
+            </label>
+            <div class="response-box">
+              <div class="perm-row">
+                <span>Tracking speed</span>
+                <span class="perm-badge" id="responseValue">Fast</span>
+              </div>
+              <input id="responseSlider" type="range" min="1" max="6" value="5" aria-label="Tracking speed" />
+              <p class="perm-hint">Higher follows your finger faster; lower reduces jitter.</p>
+            </div>
+          </div>
+
+          <div class="panel-note">
+            <span>🔒</span>
+            <p>Your video never leaves this device. Hand tracking runs locally in the browser.</p>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <div class="modal-backdrop" id="cameraModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cameraTitle">
+        <button class="modal-close" id="cameraClose" type="button" aria-label="Close">×</button>
+        <div class="modal-emoji">🎥</div>
+        <h2 id="cameraTitle">Camera access</h2>
+        <p class="modal-sub">AirDraw needs your webcam to follow your finger. Video is processed locally on this device and never uploaded.</p>
+        <div class="perm-status" id="permStatus">Checking permission…</div>
+        <p class="camera-error" id="cameraErrorText" hidden></p>
+        <ol class="setup-steps">
+          <li><strong>Allow it in your browser.</strong> Click the 🔒 or 🎥 icon in the address bar, set <b>Camera</b> to <b>Allow</b>, then reload the page.</li>
+          <li><strong>Mac system permission.</strong> System Settings → Privacy &amp; Security → Camera → switch on your browser (Chrome, Safari, Edge, or OpenCode).</li>
+          <li><strong>Close other apps</strong> that may be using the webcam — Zoom, Teams, Photo Booth — then try again.</li>
+          <li><strong>Check the address.</strong> Camera access needs <code>http://127.0.0.1:8765</code> or HTTPS. Opening the HTML file directly with <code>file://</code> will not work.</li>
+        </ol>
+        <p class="browser-hint"><b>Chrome / Edge:</b> lock icon → Site settings → Camera → Allow.<br><b>Safari:</b> Safari → Settings for This Website → Camera → Allow.</p>
+        <button class="primary-btn modal-btn" id="permRetryBtn" type="button">Try camera again</button>
+      </div>
+    </div>
+
+    <div class="modal-backdrop" id="helpModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+        <button class="modal-close" id="helpClose" type="button" aria-label="Close">×</button>
+        <div class="modal-emoji">✋🎨</div>
+        <h2 id="helpTitle">Draw in thin air</h2>
+        <p class="modal-sub">AirDraw uses your webcam and AI hand tracking to follow your fingertip and turn its movement into ink on the canvas.</p>
+        <div class="help-steps">
+          <div class="help-step"><span>1</span><div><strong>Allow camera access</strong><p>Click “Start camera”. The model downloads once, then everything runs on your device.</p></div></div>
+          <div class="help-step"><span>2</span><div><strong>Draw with one finger</strong><p>Hold up only your index finger. A glowing dot follows your fingertip and leaves a trail.</p></div></div>
+          <div class="help-step"><span>3</span><div><strong>Choose tools with two</strong><p>Raise index + middle to enter selection mode. Hover over a tool, or pinch your thumb and index finger, to pick it.</p></div></div>
+          <div class="help-step"><span>4</span><div><strong>Pause with a fist</strong><p>Any other gesture stops the brush. Undo, redo, clear and save with the buttons on the right.</p></div></div>
+        </div>
+        <div class="shortcut-line"><strong>Keyboard:</strong> 1–5 colors · E eraser · ⌘/Ctrl+Z undo · ⇧⌘/Ctrl+Z redo · S save · Space pause tracking</div>
+        <button class="primary-btn modal-btn" id="helpGotIt" type="button">Got it</button>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
