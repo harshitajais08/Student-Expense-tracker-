@@ -1,51 +1,47 @@
-# Snake
+# Student Expense Tracker
 
-A minimal arcade snake game. A yellow snake chases glossy red balls across a black grid.
+A simple student-focused expense tracker to monitor spending by **day, week, month, and year**. Set a daily budget, see extra spending, and track where your money goes.
 
-## Run it
+## Features
 
-**Double-click `start.command`.** It installs dependencies on first run, starts the game, and opens it in your browser.
+- **Add expenses** with amount, category, date, and optional note
+- **Period totals** for Today, This Week, This Month, and This Year
+- **Daily budget** with “extra spent today” / remaining budget indicator
+- **Category breakdown** and expense list for the selected period
+- **Light/Dark mode** toggle (saved in browser)
+- **Local sign up / log in** so each email has separate local data on the device
+- **PWA support** (manifest + service worker) for installable app-like use
 
-Or from a terminal:
+## Run locally
 
 ```bash
 npm install
 npm run dev
 ```
 
-Then open <http://127.0.0.1:5173>.
-
-> No Node.js? This project includes a portable copy in `.tools/node` (Node 26 LTS) that `start.command` uses automatically. If you have Node 20+ installed system-wide, that is used instead.
-
-## Controls
-
-- **Direction buttons** — tap the four-button pad below the board.
-- **Keyboard** — arrow keys or WASD.
-- **Touch** — swipe anywhere on the board.
-- **Pause** — Space, P, or the small button in the top-right corner.
-- **Restart** — Enter when the game is over, or the Play again button.
-
-## How it plays
-
-- Eat the red balls to grow the snake and raise your score.
-- The snake gets a little faster with every ball.
-- Hitting a wall or your own body ends the run.
-- Your best score is saved in the browser.
+Then open the local URL shown by Vite (usually `http://127.0.0.1:5173`).
 
 ## Scripts
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Start the game at `:5173` |
+| `npm run dev` | Start development server |
 | `npm run build` | Typecheck and build into `dist/` |
-| `npm run start` | Serve the production build at `:5173` |
+| `npm run preview` | Preview production build |
 | `npm run typecheck` | TypeScript check |
+
+## Important notes
+
+- **Data storage:** Expenses, budget, theme, and local accounts are stored in `localStorage` on the current browser/device.
+- **Auto-sync limitation:** Automatic tracking from bank accounts, PhonePe, Paytm, BHIM, or scanner apps is **not connected** in this local app. Real auto-sync requires a secure backend and official bank/UPI provider integrations with user consent/compliance.
 
 ## Project layout
 
-```
+```text
 index.html              Vite entry
-src/App.tsx             Game loop, controls, and canvas rendering
-src/index.css           All styling
-public/favicon.svg      Snake favicon
+public/                 Favicon, manifest, service worker
+src/App.tsx             App UI, auth, expense tracking logic
+src/index.css           Styling
+src/types.ts            Shared types
+src/main.tsx            React entry
 ```
