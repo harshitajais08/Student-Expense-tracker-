@@ -30,7 +30,8 @@ fi
 
 (sleep 3 && open "http://127.0.0.1:5173") &
 
-echo "Starting Snake..."
-echo "Web: http://127.0.0.1:5173"
+echo "Starting Expense Tracker..."
+echo "Web:  http://127.0.0.1:5173"
+echo "API:  http://127.0.0.1:4000"
 echo "Press Ctrl+C to stop."
 npm run dev

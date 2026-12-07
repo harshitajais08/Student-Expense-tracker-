@@ -1,29 +1,28 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  addExpense,
+  createIngestKey,
+  deleteExpense,
+  deleteIngestKey,
+  fetchExpenses,
+  fetchIngestKeys,
+  getToken,
+  login,
+  logout,
+  me,
+  saveBudget,
+  setToken,
+  signup,
+  simulatePayment,
+  type IngestKey,
+  type PublicUser
+} from './api';
 import { CATEGORIES, type Category, type Expense, type Period } from './types';
 
-const THEME_KEY = 'student-expense-tracker:theme';
-const USERS_KEY = 'student-expense-tracker:users';
-const CURRENT_USER_KEY = 'student-expense-tracker:current-user';
+const THEME_KEY = 'expense-tracker:theme';
+const INGEST_ENDPOINT = '/api/ingest/payment';
 
 type Theme = 'light' | 'dark';
-
-interface UserRecord {
-  email: string;
-  password: string;
-  createdAt: string;
-}
-
-function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-function userExpensesKey(email: string): string {
-  return `student-expense-tracker:expenses:${normalizeEmail(email)}`;
-}
-
-function userBudgetKey(email: string): string {
-  return `student-expense-tracker:budget:${normalizeEmail(email)}`;
-}
 
 function loadTheme(): Theme {
   try {
@@ -33,35 +32,6 @@ function loadTheme(): Theme {
     // ignore
   }
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
-function loadUsers(): UserRecord[] {
-  try {
-    const raw = window.localStorage.getItem(USERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((u): u is UserRecord => {
-      if (!u || typeof u !== 'object') return false;
-      const r = u as Record<string, unknown>;
-      return typeof r.email === 'string' && typeof r.password === 'string' && typeof r.createdAt === 'string';
-    });
-  } catch {
-    return [];
-  }
-}
-
-function saveUsers(users: UserRecord[]) {
-  window.localStorage.setItem(USERS_KEY, JSON.stringify(users));
-}
-
-function loadCurrentUser(): string | null {
-  try {
-    const email = window.localStorage.getItem(CURRENT_USER_KEY);
-    return email ? normalizeEmail(email) : null;
-  } catch {
-    return null;
-  }
 }
 
 function pad(value: number): string {
@@ -94,9 +64,7 @@ function isInPeriod(expenseDate: string, period: Period, now: Date): boolean {
   const date = parseDateKey(expenseDate);
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-  if (period === 'day') {
-    return toDateKey(date) === toDateKey(today);
-  }
+  if (period === 'day') return toDateKey(date) === toDateKey(today);
 
   if (period === 'week') {
     const weekStart = startOfWeek(today);
@@ -121,58 +89,20 @@ function formatCurrency(amount: number): string {
 }
 
 function formatDate(key: string): string {
-  const date = parseDateKey(key);
-  return date.toLocaleDateString('en-IN', {
+  return parseDateKey(key).toLocaleDateString('en-IN', {
     day: 'numeric',
     month: 'short',
     year: 'numeric'
   });
 }
 
-function loadExpenses(email: string | null): Expense[] {
-  if (!email) return [];
-  try {
-    const raw = window.localStorage.getItem(userExpensesKey(email));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item): item is Expense => {
-        if (!item || typeof item !== 'object') return false;
-        const record = item as Record<string, unknown>;
-        return (
-          typeof record.id === 'string' &&
-          typeof record.amount === 'number' &&
-          Number.isFinite(record.amount) &&
-          typeof record.category === 'string' &&
-          typeof record.note === 'string' &&
-          typeof record.date === 'string' &&
-          typeof record.createdAt === 'string'
-        );
-      })
-      .sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date)));
-  } catch {
-    return [];
-  }
-}
-
-function loadBudget(email: string | null): number {
-  if (!email) return 0;
-  try {
-    const raw = window.localStorage.getItem(userBudgetKey(email));
-    if (!raw) return 0;
-    const value = Number(raw);
-    return Number.isFinite(value) && value >= 0 ? value : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function createId(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+function daysInPeriod(period: Period, now: Date): number {
+  if (period === 'day') return 1;
+  if (period === 'week') return 7;
+  if (period === 'month') return new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const start = new Date(now.getFullYear(), 0, 1);
+  const end = new Date(now.getFullYear() + 1, 0, 1);
+  return Math.round((end.getTime() - start.getTime()) / 86400000);
 }
 
 const PERIOD_LABELS: Record<Period, string> = {
@@ -183,34 +113,33 @@ const PERIOD_LABELS: Record<Period, string> = {
 };
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<string | null>(loadCurrentUser);
-  const [expenses, setExpenses] = useState<Expense[]>(() => loadExpenses(loadCurrentUser()));
-  const [dailyBudget, setDailyBudget] = useState<number>(() => loadBudget(loadCurrentUser()));
-  const [budgetInput, setBudgetInput] = useState<string>(() => {
-    const budget = loadBudget(loadCurrentUser());
-    return budget > 0 ? String(budget) : '';
-  });
+  const [theme, setTheme] = useState<Theme>(loadTheme);
+  const [booted, setBooted] = useState(false);
+  const [user, setUser] = useState<PublicUser | null>(null);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [dailyBudget, setDailyBudget] = useState(0);
+  const [budgetInput, setBudgetInput] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState<Category>('Food');
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayKey);
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('day');
   const [error, setError] = useState('');
-  const [theme, setTheme] = useState<Theme>(loadTheme);
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authError, setAuthError] = useState('');
 
-  useEffect(() => {
-    if (!currentUser) return;
-    window.localStorage.setItem(userExpensesKey(currentUser), JSON.stringify(expenses));
-  }, [expenses, currentUser]);
-
-  useEffect(() => {
-    if (!currentUser) return;
-    window.localStorage.setItem(userBudgetKey(currentUser), String(dailyBudget));
-  }, [dailyBudget, currentUser]);
+  const [ingestKeys, setIngestKeys] = useState<IngestKey[]>([]);
+  const [newIngestKey, setNewIngestKey] = useState('');
+  const [keyLabel, setKeyLabel] = useState('My phone');
+  const [copied, setCopied] = useState(false);
+  const [testAmount, setTestAmount] = useState('120');
+  const [testNote, setTestNote] = useState('Swiggy lunch');
+  const [testStatus, setTestStatus] = useState('');
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -220,15 +149,46 @@ export default function App() {
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#0f1724' : '#f5f7fb');
   }, [theme]);
 
+  const refresh = useCallback(async () => {
+    const data = await fetchExpenses();
+    setExpenses(data.expenses);
+    setDailyBudget(data.dailyBudget);
+    setBudgetInput(data.dailyBudget > 0 ? String(data.dailyBudget) : '');
+    const keys = await fetchIngestKeys();
+    setIngestKeys(keys.keys);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const boot = async () => {
+      if (!getToken()) {
+        setBooted(true);
+        return;
+      }
+      try {
+        const result = await me();
+        if (cancelled) return;
+        setUser(result.user);
+        await refresh();
+      } catch {
+        setToken(null);
+      } finally {
+        if (!cancelled) setBooted(true);
+      }
+    };
+    boot();
+    return () => {
+      cancelled = true;
+    };
+  }, [refresh]);
+
   const now = new Date();
 
   const totals = useMemo(() => {
     const result: Record<Period, number> = { day: 0, week: 0, month: 0, year: 0 };
     for (const expense of expenses) {
       (Object.keys(result) as Period[]).forEach((period) => {
-        if (isInPeriod(expense.date, period, now)) {
-          result[period] += expense.amount;
-        }
+        if (isInPeriod(expense.date, period, now)) result[period] += expense.amount;
       });
     }
     return result;
@@ -239,26 +199,15 @@ export default function App() {
   const remainingToday = Math.max(0, dailyBudget - todayTotal);
   const budgetUsedPercent = dailyBudget > 0 ? Math.min((todayTotal / dailyBudget) * 100, 999) : 0;
 
-  const filteredExpenses = useMemo(() => {
-    return expenses.filter((expense) => isInPeriod(expense.date, selectedPeriod, now));
-  }, [expenses, selectedPeriod, now]);
+  const filteredExpenses = useMemo(
+    () => expenses.filter((expense) => isInPeriod(expense.date, selectedPeriod, now)),
+    [expenses, selectedPeriod, now]
+  );
 
   const selectedTotal = totals[selectedPeriod];
   const selectedExtra =
     dailyBudget > 0
-      ? Math.max(
-          0,
-          selectedTotal -
-            dailyBudget *
-              (selectedPeriod === 'day'
-                ? 1
-                : selectedPeriod === 'week'
-                  ? 7
-                  : selectedPeriod === 'month'
-                    ? new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-                    : (new Date(now.getFullYear(), 11, 31).getTime() - new Date(now.getFullYear(), 0, 0).getTime()) /
-                      86400000)
-        )
+      ? Math.max(0, selectedTotal - dailyBudget * daysInPeriod(selectedPeriod, now))
       : 0;
 
   const categoryTotals = useMemo(() => {
@@ -271,116 +220,150 @@ export default function App() {
       .sort((a, b) => b.value - a.value);
   }, [filteredExpenses]);
 
-  function handleAddExpense(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
+  async function handleAuthSubmit(event: FormEvent) {
+    event.preventDefault();
+    setAuthError('');
+    setLoading(true);
+    try {
+      const result =
+        authMode === 'signup'
+          ? await signup(authEmail, authPassword)
+          : await login(authEmail, authPassword);
+      setToken(result.token);
+      setUser(result.user);
+      setAuthPassword('');
+      await refresh();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
-    const parsedAmount = Number(amount);
-    if (!amount || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+  async function handleLogout() {
+    await logout();
+    setUser(null);
+    setExpenses([]);
+    setDailyBudget(0);
+    setBudgetInput('');
+    setIngestKeys([]);
+    setNewIngestKey('');
+    setError('');
+    setAuthError('');
+    setAuthPassword('');
+  }
+
+  async function handleAddExpense(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    const parsed = Number(amount);
+    if (!amount || !Number.isFinite(parsed) || parsed <= 0) {
       setError('Enter a valid amount greater than 0.');
       return;
     }
-    if (!date) {
-      setError('Please select a date.');
-      return;
+    setLoading(true);
+    try {
+      await addExpense({ amount: parsed, category, note: note.trim(), date });
+      await refresh();
+      setAmount('');
+      setNote('');
+      setCategory('Food');
+      setDate(todayKey());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add expense.');
+    } finally {
+      setLoading(false);
     }
-
-    const expense: Expense = {
-      id: createId(),
-      amount: Math.round(parsedAmount * 100) / 100,
-      category,
-      note: note.trim(),
-      date,
-      createdAt: new Date().toISOString()
-    };
-
-    setExpenses((prev) => [expense, ...prev].sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date))));
-    setAmount('');
-    setNote('');
-    setCategory('Food');
-    setDate(todayKey());
   }
 
-  function handleDelete(id: string) {
-    setExpenses((prev) => prev.filter((expense) => expense.id !== id));
+  async function handleDelete(id: string) {
+    try {
+      await deleteExpense(id);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete expense.');
+    }
   }
 
-  function handleBudgetSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleBudgetSave(event: FormEvent) {
+    event.preventDefault();
     const value = Number(budgetInput);
     if (!budgetInput || !Number.isFinite(value) || value < 0) {
       setError('Enter a valid daily budget (0 or more).');
       return;
     }
-    setDailyBudget(Math.round(value * 100) / 100);
-    setError('');
-  }
-
-  function handleAuthSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthError('');
-    const email = normalizeEmail(authEmail);
-    const password = authPassword.trim();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setAuthError('Enter a valid email address.');
-      return;
-    }
-    if (password.length < 6) {
-      setAuthError('Password must be at least 6 characters.');
-      return;
-    }
-
-    const users = loadUsers();
-    if (authMode === 'signup') {
-      if (users.some((u) => normalizeEmail(u.email) === email)) {
-        setAuthError('This email is already registered. Please log in.');
-        setAuthMode('login');
-        return;
-      }
-      const nextUsers = [...users, { email, password, createdAt: new Date().toISOString() }];
-      saveUsers(nextUsers);
-      window.localStorage.setItem(CURRENT_USER_KEY, email);
-      setCurrentUser(email);
-      setExpenses([]);
-      setDailyBudget(0);
-      setBudgetInput('');
-      setAuthPassword('');
+    try {
+      await saveBudget(value);
+      setDailyBudget(value);
       setError('');
-      return;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save budget.');
     }
-
-    const existing = users.find((u) => normalizeEmail(u.email) === email);
-    if (!existing || existing.password !== password) {
-      setAuthError('Invalid email or password.');
-      return;
-    }
-    window.localStorage.setItem(CURRENT_USER_KEY, email);
-    setCurrentUser(email);
-    setExpenses(loadExpenses(email));
-    const b = loadBudget(email);
-    setDailyBudget(b);
-    setBudgetInput(b > 0 ? String(b) : '');
-    setAuthPassword('');
-    setError('');
   }
 
-  function handleLogout() {
-    window.localStorage.removeItem(CURRENT_USER_KEY);
-    setCurrentUser(null);
-    setExpenses([]);
-    setDailyBudget(0);
-    setBudgetInput('');
-    setAmount('');
-    setNote('');
-    setCategory('Food');
-    setDate(todayKey());
-    setSelectedPeriod('day');
+  async function handleCreateKey(event: FormEvent) {
+    event.preventDefault();
     setError('');
-    setAuthError('');
-    setAuthPassword('');
+    try {
+      const result = await createIngestKey(keyLabel);
+      setNewIngestKey(result.key);
+      setIngestKeys((prev) => [result.record, ...prev]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create key.');
+    }
   }
 
-  if (!currentUser) {
+  async function handleDeleteKey(id: string) {
+    try {
+      await deleteIngestKey(id);
+      setIngestKeys((prev) => prev.filter((key) => key.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete key.');
+    }
+  }
+
+  async function copyKey() {
+    if (!newIngestKey) return;
+    try {
+      await navigator.clipboard.writeText(newIngestKey);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setError('Could not copy automatically. Select and copy the key manually.');
+    }
+  }
+
+  async function handleTestPayment(event: FormEvent) {
+    event.preventDefault();
+    setTestStatus('');
+    const parsed = Number(testAmount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setTestStatus('Enter a valid test amount.');
+      return;
+    }
+    try {
+      await simulatePayment({ amount: parsed, note: testNote, source: 'upi' });
+      await refresh();
+      setTestStatus('Payment added to your expenses.');
+    } catch (err) {
+      setTestStatus(err instanceof Error ? err.message : 'Could not add test payment.');
+    }
+  }
+
+  if (!booted) {
+    return (
+      <div className="app-shell">
+        <main className="container auth-container">
+          <div className="boot-screen">
+            <div className="boot-spinner" />
+            <p>Loading Expense Tracker…</p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!user) {
     return (
       <div className="app-shell">
         <div className="bg-orb bg-orb-a" />
@@ -389,13 +372,12 @@ export default function App() {
           <div className="auth-layout">
             <section className="auth-hero">
               <div className="hero-top-row">
-                <p className="eyebrow">Student Money Tracker</p>
+                <p className="eyebrow">Expense Tracker</p>
                 <button
                   type="button"
                   className="theme-toggle"
                   onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                   aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                  title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 >
                   <span className="theme-toggle-icon" aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
                   <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
@@ -403,13 +385,13 @@ export default function App() {
               </div>
               <h1>Track your spending, stay in control.</h1>
               <p className="hero-sub">
-                Sign in to manage your daily, weekly, monthly, and yearly expenses. Your data is saved on
-                this device for your account.
+                Sign in to see daily, weekly, monthly, and yearly totals, set a budget, and receive
+                payments from a phone forwarder.
               </p>
               <div className="auth-points">
-                <div className="auth-point"><span>✓</span> Track day/week/month/year totals</div>
-                <div className="auth-point"><span>✓</span> Set daily budget and see extra spending</div>
-                <div className="auth-point"><span>✓</span> Simple student-friendly dashboard</div>
+                <div className="auth-point"><span>✓</span> Day/week/month/year totals</div>
+                <div className="auth-point"><span>✓</span> Daily budget and extra-spend alerts</div>
+                <div className="auth-point"><span>✓</span> Android SMS forwarder support</div>
               </div>
             </section>
 
@@ -450,17 +432,10 @@ export default function App() {
                     minLength={6}
                   />
                 </label>
-                <button type="submit" className="primary-btn">{authMode === 'login' ? 'Log in' : 'Create account'}</button>
+                <button type="submit" className="primary-btn" disabled={loading}>
+                  {loading ? 'Please wait…' : authMode === 'login' ? 'Log in' : 'Create account'}
+                </button>
               </form>
-
-              <p className="help-text auth-help">
-                {authMode === 'login'
-                  ? "New here? Create an account with your email to start tracking."
-                  : "Already have an account? Switch to Log in."}
-              </p>
-              <p className="help-text auth-help muted-note">
-                Note: This demo stores account data locally on this device/browser. For real multi-device sync and bank connections, a secure backend is required.
-              </p>
             </section>
           </div>
         </main>
@@ -476,28 +451,27 @@ export default function App() {
         <header className="hero">
           <div>
             <div className="hero-top-row">
-              <p className="eyebrow">Student Money Tracker</p>
+              <p className="eyebrow">Expense Tracker</p>
               <div className="hero-actions">
                 <button
                   type="button"
                   className="theme-toggle"
                   onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
                   aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                  title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 >
                   <span className="theme-toggle-icon" aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
                   <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
                 </button>
-                <div className="user-chip" title={currentUser ?? ''}>
-                  <span className="user-email">{currentUser}</span>
+                <div className="user-chip" title={user.email}>
+                  <span className="user-email">{user.email}</span>
                   <button type="button" className="logout-btn" onClick={handleLogout}>Log out</button>
                 </div>
               </div>
             </div>
             <h1>Know where your money goes.</h1>
             <p className="hero-sub">
-              Track daily, weekly, monthly, and yearly spending. Set a daily budget and instantly see
-              when you spend extra.
+              Track daily, weekly, monthly, and yearly spending. Set a daily budget, see extra
+              spending, and push UPI payments in from your phone.
             </p>
           </div>
           <div className="today-card">
@@ -546,17 +520,7 @@ export default function App() {
               <span className="stat-sub">
                 {(() => {
                   if (dailyBudget <= 0) return 'Tap to view details';
-                  const daysInPeriod =
-                    period === 'day'
-                      ? 1
-                      : period === 'week'
-                        ? 7
-                        : period === 'month'
-                          ? new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-                          : now.getFullYear() % 4 === 0 && (now.getFullYear() % 100 !== 0 || now.getFullYear() % 400 === 0)
-                            ? 366
-                            : 365;
-                  const extra = Math.max(0, totals[period] - dailyBudget * daysInPeriod);
+                  const extra = Math.max(0, totals[period] - dailyBudget * daysInPeriod(period, now));
                   return extra > 0 ? `${formatCurrency(extra)} extra` : 'Within budget';
                 })()}
               </span>
@@ -590,9 +554,7 @@ export default function App() {
                 <span>Category</span>
                 <select value={category} onChange={(e) => setCategory(e.target.value as Category)}>
                   {CATEGORIES.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
+                    <option key={item} value={item}>{item}</option>
                   ))}
                 </select>
               </label>
@@ -600,17 +562,17 @@ export default function App() {
                 <span>Date</span>
                 <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
               </label>
-              <label className="field field-full">
+              <label className="field">
                 <span>Note (optional)</span>
                 <input
                   type="text"
-                  placeholder="e.g. canteen lunch, bus pass, notes"
+                  placeholder="e.g. canteen lunch"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   maxLength={80}
                 />
               </label>
-              <button type="submit" className="primary-btn">Add expense</button>
+              <button type="submit" className="primary-btn" disabled={loading}>Add expense</button>
             </form>
 
             <div className="divider" />
@@ -636,23 +598,95 @@ export default function App() {
               </label>
               <button type="submit" className="secondary-btn">Save budget</button>
             </form>
+
+            <div className="divider" />
+
+            <div className="panel-header">
+              <div>
+                <p className="panel-eyebrow">Payment auto-sync</p>
+                <h2>Phone forwarder</h2>
+              </div>
+            </div>
             <p className="help-text">
-              Set a daily budget to see how much extra you spent today. Period cards show totals for the
-              selected range.
+              Create a key, then point an Android SMS/notification forwarder at{' '}
+              <code className="inline-code">{INGEST_ENDPOINT}</code>. UPI messages with an amount
+              (PhonePe, Paytm, BHIM, bank SMS) are added automatically.
             </p>
 
-            <div className="sync-note">
-              <h3>Bank / UPI auto-sync</h3>
-              <p>
-                Automatic tracking from bank accounts, PhonePe, Paytm, BHIM, or scanner apps isn&apos;t
-                connected in this local app. Real auto-sync needs a secure backend and official
-                bank/UPI provider integrations (with user consent and compliance).
-              </p>
-              <ul>
-                <li>For now, add expenses manually after you pay.</li>
-                <li>For real auto-sync, this app would need a backend + Account Aggregator/bank API integration.</li>
+            <form className="key-form" onSubmit={handleCreateKey}>
+              <label className="field">
+                <span>Key label</span>
+                <input
+                  type="text"
+                  value={keyLabel}
+                  onChange={(e) => setKeyLabel(e.target.value)}
+                  maxLength={60}
+                  placeholder="My phone"
+                />
+              </label>
+              <button type="submit" className="secondary-btn">Create key</button>
+            </form>
+
+            {newIngestKey && (
+              <div className="new-key-box">
+                <p className="meta-label">New key (shown once)</p>
+                <code className="key-value">{newIngestKey}</code>
+                <button type="button" className="secondary-btn" onClick={copyKey}>
+                  {copied ? 'Copied!' : 'Copy key'}
+                </button>
+              </div>
+            )}
+
+            {ingestKeys.length > 0 && (
+              <ul className="key-list">
+                {ingestKeys.map((key) => (
+                  <li key={key.id} className="key-item">
+                    <div>
+                      <strong>{key.label}</strong>
+                      <span className="key-meta">
+                        {key.lastUsedAt ? `Last used ${formatDate(key.lastUsedAt.slice(0, 10))}` : 'Not used yet'}
+                      </span>
+                    </div>
+                    <button type="button" className="delete-btn" onClick={() => handleDeleteKey(key.id)} aria-label="Delete key">×</button>
+                  </li>
+                ))}
               </ul>
-            </div>
+            )}
+
+            <form className="test-form" onSubmit={handleTestPayment}>
+              <p className="meta-label">Test an incoming payment</p>
+              <div className="test-row">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={testAmount}
+                  onChange={(e) => setTestAmount(e.target.value)}
+                  aria-label="Test amount"
+                  placeholder="Amount"
+                />
+                <input
+                  type="text"
+                  value={testNote}
+                  onChange={(e) => setTestNote(e.target.value)}
+                  aria-label="Test note"
+                  placeholder="Merchant"
+                />
+                <button type="submit" className="secondary-btn">Send test</button>
+              </div>
+              {testStatus && <p className="help-text">{testStatus}</p>}
+            </form>
+
+            <details className="forwarder-help">
+              <summary>How to connect PhonePe / Paytm / BHIM</summary>
+              <ol>
+                <li>Install an Android SMS forwarder app (for example “SMS Forwarder”).</li>
+                <li>Create a key above and copy it.</li>
+                <li>Forward payment SMS to your app URL + <code className="inline-code">{INGEST_ENDPOINT}</code>.</li>
+                <li>Add header <code className="inline-code">x-api-key: YOUR_KEY</code> and send the message text in JSON as <code className="inline-code">{`{"text": "Rs.120 debited ... to SWIGGY"}`}</code>.</li>
+                <li>Payments appear here automatically. Direct bank/UPI API access needs a regulated backend integration.</li>
+              </ol>
+            </details>
           </section>
 
           <section className="panel">
@@ -730,6 +764,7 @@ export default function App() {
                         </div>
                         <div className="expense-bottom">
                           <span>{formatDate(expense.date)}</span>
+                          {expense.source !== 'manual' && <span className="auto-badge">auto · {expense.source}</span>}
                           {expense.note && <span className="expense-note">{expense.note}</span>}
                         </div>
                       </div>

@@ -1,14 +1,14 @@
 {
-  "name": "student-expense-tracker",
+  "name": "expense-tracker",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
     "dev:web": "vite",
     "dev:server": "tsx watch server/index.ts",
     "build": "tsc --noEmit && vite build",
-    "start": "vite preview --host 127.0.0.1 --port 5173",
+    "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },

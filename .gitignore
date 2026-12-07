@@ -2,4 +2,6 @@ node_modules/
 dist/
 .tools/
 data/tasks.json.corrupt-*
+data/app.json
+data/app.json.corrupt-*
 .DS_Store

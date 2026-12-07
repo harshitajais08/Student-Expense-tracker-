@@ -1,14 +1,35 @@
-export interface Task {
+export interface Expense {
   id: string;
-  text: string;
+  amount: number;
+  category: string;
+  note: string;
+  date: string; // YYYY-MM-DD
+  createdAt: string;
+  source: string; // manual | upi | phonepe | paytm | bhim | sms | api
+  reference?: string;
+}
+
+export interface UserProfile {
+  email: string;
   createdAt: string;
 }
 
-export interface HistoryEntry extends Task {
-  completedAt: string;
+export interface IngestKey {
+  id: string;
+  label: string;
+  createdAt: string;
+  lastUsedAt?: string;
 }
 
-export interface AppState {
-  tasks: Task[];
-  history: HistoryEntry[];
-}
+export const CATEGORIES = [
+  'Food',
+  'Transport',
+  'Books',
+  'Stationery',
+  'Fun',
+  'Subscriptions',
+  'Shopping',
+  'Other'
+] as const;
+
+export type Category = (typeof CATEGORIES)[number];
