@@ -28,10 +28,17 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-(sleep 3 && open "http://127.0.0.1:5173") &
+LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
+
+(sleep 3 && open "http://127.0.0.1:5180") &
 
 echo "Starting Expense Tracker..."
-echo "Web:  http://127.0.0.1:5173"
+echo "Web:  http://127.0.0.1:5180"
 echo "API:  http://127.0.0.1:4000"
+if [ -n "$LAN_IP" ]; then
+  echo "Phone (same Wi-Fi): http://$LAN_IP:5180"
+fi
+echo "If your phone cannot open the phone link, allow Node.js in"
+echo "System Settings → Network → Firewall."
 echo "Press Ctrl+C to stop."
-npm run dev
+npm run dev:lan

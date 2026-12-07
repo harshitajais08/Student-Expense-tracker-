@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:lan": "concurrently -k -n api,web -c blue,green \"HOST=0.0.0.0 tsx watch server/index.ts\" \"vite --host 0.0.0.0 --port 5180\"",
     "dev:web": "vite",
     "dev:server": "tsx watch server/index.ts",
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
+    "start:lan": "HOST=0.0.0.0 tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },

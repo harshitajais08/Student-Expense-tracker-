@@ -21,6 +21,17 @@ export interface IngestKey {
   lastUsedAt?: string;
 }
 
+export interface LinkedMethod {
+  id: string;
+  provider: string; // PhonePe | Paytm | BHIM | Google Pay | Bank
+  phone: string;
+  upiId?: string;
+  bank?: string;
+  createdAt: string;
+  lastSyncedAt?: string;
+  ingestKeyId?: string;
+}
+
 export const CATEGORIES = [
   'Food',
   'Transport',

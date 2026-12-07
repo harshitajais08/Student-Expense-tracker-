@@ -6,7 +6,9 @@ import {
   deleteIngestKey,
   fetchExpenses,
   fetchIngestKeys,
+  fetchLinkedMethods,
   getToken,
+  linkMethod,
   login,
   logout,
   me,
@@ -14,7 +16,9 @@ import {
   setToken,
   signup,
   simulatePayment,
+  unlinkMethod,
   type IngestKey,
+  type LinkedMethod,
   type PublicUser
 } from './api';
 import { CATEGORIES, type Category, type Expense, type Period } from './types';
@@ -112,6 +116,40 @@ const PERIOD_LABELS: Record<Period, string> = {
   year: 'This Year'
 };
 
+const PAYMENT_PROVIDERS = ['PhonePe', 'Paytm', 'BHIM', 'Google Pay', 'Bank'] as const;
+
+const PROVIDER_LOGOS: Record<string, string> = {
+  PhonePe: '/logos/phonepe.svg',
+  Paytm: '/logos/paytm.svg',
+  BHIM: '/logos/bhim.svg',
+  'Google Pay': '/logos/google-pay.svg',
+  Bank: '/logos/bank.svg'
+};
+
+function providerLogo(provider: string): string {
+  return PROVIDER_LOGOS[provider] ?? PROVIDER_LOGOS.Bank;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+function detectIOS(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  const iosStandalone = (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return window.matchMedia?.('(display-mode: standalone)').matches === true || iosStandalone;
+}
+
 export default function App() {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [booted, setBooted] = useState(false);
@@ -141,6 +179,36 @@ export default function App() {
   const [testNote, setTestNote] = useState('Swiggy lunch');
   const [testStatus, setTestStatus] = useState('');
 
+  const [linkedMethods, setLinkedMethods] = useState<LinkedMethod[]>([]);
+  const [linkProvider, setLinkProvider] = useState<string>('PhonePe');
+  const [linkPhone, setLinkPhone] = useState('');
+  const [linkUpiId, setLinkUpiId] = useState('');
+  const [linkBank, setLinkBank] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkKey, setLinkKey] = useState('');
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [standaloneApp, setStandaloneApp] = useState(detectStandalone);
+  const [iosDevice] = useState(detectIOS);
+
+  useEffect(() => {
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      setStandaloneApp(true);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.style.colorScheme = theme;
@@ -154,8 +222,9 @@ export default function App() {
     setExpenses(data.expenses);
     setDailyBudget(data.dailyBudget);
     setBudgetInput(data.dailyBudget > 0 ? String(data.dailyBudget) : '');
-    const keys = await fetchIngestKeys();
+    const [keys, methods] = await Promise.all([fetchIngestKeys(), fetchLinkedMethods()]);
     setIngestKeys(keys.keys);
+    setLinkedMethods(methods.methods);
   }, []);
 
   useEffect(() => {
@@ -248,6 +317,11 @@ export default function App() {
     setBudgetInput('');
     setIngestKeys([]);
     setNewIngestKey('');
+    setLinkedMethods([]);
+    setLinkKey('');
+    setLinkPhone('');
+    setLinkUpiId('');
+    setLinkBank('');
     setError('');
     setAuthError('');
     setAuthPassword('');
@@ -350,6 +424,68 @@ export default function App() {
     }
   }
 
+  async function handleLinkMethod(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    setLinkKey('');
+    setLinkCopied(false);
+    const digits = linkPhone.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setError('Enter the mobile number linked to your bank.');
+      return;
+    }
+    setLinkBusy(true);
+    try {
+      const result = await linkMethod({
+        provider: linkProvider,
+        phone: digits,
+        upiId: linkUpiId.trim() || undefined,
+        bank: linkBank.trim() || undefined
+      });
+      setLinkedMethods((prev) => [result.method, ...prev]);
+      setLinkKey(result.key);
+      const keys = await fetchIngestKeys();
+      setIngestKeys(keys.keys);
+      setLinkPhone('');
+      setLinkUpiId('');
+      setLinkBank('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not link this payment method.');
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
+  async function handleUnlinkMethod(id: string) {
+    setError('');
+    try {
+      await unlinkMethod(id);
+      setLinkedMethods((prev) => prev.filter((method) => method.id !== id));
+      const keys = await fetchIngestKeys();
+      setIngestKeys(keys.keys);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not unlink this method.');
+    }
+  }
+
+  async function copyLinkKey() {
+    if (!linkKey) return;
+    try {
+      await navigator.clipboard.writeText(linkKey);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1600);
+    } catch {
+      setError('Could not copy automatically. Select and copy the key manually.');
+    }
+  }
+
+  async function handleInstall() {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') setInstallPrompt(null);
+  }
+
   if (!booted) {
     return (
       <div className="app-shell">
@@ -373,15 +509,22 @@ export default function App() {
             <section className="auth-hero">
               <div className="hero-top-row">
                 <p className="eyebrow">Expense Tracker</p>
-                <button
-                  type="button"
-                  className="theme-toggle"
-                  onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                  aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                >
-                  <span className="theme-toggle-icon" aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
-                  <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
-                </button>
+                <div className="hero-actions">
+                  {installPrompt && !standaloneApp && (
+                    <button type="button" className="install-btn" onClick={handleInstall}>
+                      Install app
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="theme-toggle"
+                    onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                    aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                  >
+                    <span className="theme-toggle-icon" aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
+                    <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+                  </button>
+                </div>
               </div>
               <h1>Track your spending, stay in control.</h1>
               <p className="hero-sub">
@@ -392,6 +535,7 @@ export default function App() {
                 <div className="auth-point"><span>✓</span> Day/week/month/year totals</div>
                 <div className="auth-point"><span>✓</span> Daily budget and extra-spend alerts</div>
                 <div className="auth-point"><span>✓</span> Android SMS forwarder support</div>
+                <div className="auth-point"><span>✓</span> Works on Android, iPhone, Mac &amp; laptop</div>
               </div>
             </section>
 
@@ -436,6 +580,11 @@ export default function App() {
                   {loading ? 'Please wait…' : authMode === 'login' ? 'Log in' : 'Create account'}
                 </button>
               </form>
+
+              <p className="muted-note auth-device-note">
+                Use it on Android, iPhone/iPad, Mac, Windows, and Linux in a modern browser. Add it
+                to your home screen for an app-like experience.
+              </p>
             </section>
           </div>
         </main>
@@ -453,6 +602,11 @@ export default function App() {
             <div className="hero-top-row">
               <p className="eyebrow">Expense Tracker</p>
               <div className="hero-actions">
+                {installPrompt && !standaloneApp && (
+                  <button type="button" className="install-btn" onClick={handleInstall}>
+                    Install app
+                  </button>
+                )}
                 <button
                   type="button"
                   className="theme-toggle"
@@ -604,53 +758,131 @@ export default function App() {
             <div className="panel-header">
               <div>
                 <p className="panel-eyebrow">Payment auto-sync</p>
-                <h2>Phone forwarder</h2>
+                <h2>Link a payment method</h2>
               </div>
             </div>
             <p className="help-text">
-              Create a key, then point an Android SMS/notification forwarder at{' '}
-              <code className="inline-code">{INGEST_ENDPOINT}</code>. UPI messages with an amount
-              (PhonePe, Paytm, BHIM, bank SMS) are added automatically.
+              Choose the app you pay with and enter the mobile number linked to your bank account.
+              We&apos;ll create a private key so payments from that app can flow in automatically.
             </p>
 
-            <form className="key-form" onSubmit={handleCreateKey}>
-              <label className="field">
-                <span>Key label</span>
-                <input
-                  type="text"
-                  value={keyLabel}
-                  onChange={(e) => setKeyLabel(e.target.value)}
-                  maxLength={60}
-                  placeholder="My phone"
-                />
+            <form className="link-form" onSubmit={handleLinkMethod}>
+              <div className="provider-grid" role="radiogroup" aria-label="Choose payment app">
+                {PAYMENT_PROVIDERS.map((provider) => (
+                  <button
+                    key={provider}
+                    type="button"
+                    role="radio"
+                    aria-checked={linkProvider === provider}
+                    className={`provider-chip ${linkProvider === provider ? 'active' : ''}`}
+                    onClick={() => setLinkProvider(provider)}
+                  >
+                    <span className="provider-logo-wrap">
+                      <img
+                        src={providerLogo(provider)}
+                        alt=""
+                        className="provider-logo"
+                        loading="lazy"
+                      />
+                    </span>
+                    <span className="provider-name">{provider}</span>
+                  </button>
+                ))}
+              </div>
+
+              <label className="field field-full">
+                <span>Mobile number linked to your bank</span>
+                <div className="phone-input">
+                  <span className="phone-prefix">+91</span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    autoComplete="tel-national"
+                    placeholder="98765 43210"
+                    value={linkPhone}
+                    onChange={(e) => setLinkPhone(e.target.value)}
+                    maxLength={15}
+                    required
+                  />
+                </div>
               </label>
-              <button type="submit" className="secondary-btn">Create key</button>
+
+              <div className="link-grid">
+                <label className="field">
+                  <span>UPI ID (optional)</span>
+                  <input
+                    type="text"
+                    placeholder="name@bank"
+                    value={linkUpiId}
+                    onChange={(e) => setLinkUpiId(e.target.value)}
+                    maxLength={120}
+                  />
+                </label>
+                <label className="field">
+                  <span>Bank (optional)</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. SBI, HDFC"
+                    value={linkBank}
+                    onChange={(e) => setLinkBank(e.target.value)}
+                    maxLength={80}
+                  />
+                </label>
+              </div>
+
+              <button type="submit" className="primary-btn" disabled={linkBusy}>
+                {linkBusy ? 'Linking…' : `Link ${linkProvider}`}
+              </button>
             </form>
 
-            {newIngestKey && (
-              <div className="new-key-box">
-                <p className="meta-label">New key (shown once)</p>
-                <code className="key-value">{newIngestKey}</code>
-                <button type="button" className="secondary-btn" onClick={copyKey}>
-                  {copied ? 'Copied!' : 'Copy key'}
+            {linkKey && (
+              <div className="linked-success">
+                <p className="linked-success-title">
+                  <span aria-hidden="true">✅</span> Payment method linked
+                </p>
+                <p className="help-text">
+                  Your private forwarding key is shown once. Copy it now and keep it secret.
+                </p>
+                <code className="key-value">{linkKey}</code>
+                <button type="button" className="secondary-btn" onClick={copyLinkKey}>
+                  {linkCopied ? 'Copied!' : 'Copy key'}
                 </button>
               </div>
             )}
 
-            {ingestKeys.length > 0 && (
-              <ul className="key-list">
-                {ingestKeys.map((key) => (
-                  <li key={key.id} className="key-item">
-                    <div>
-                      <strong>{key.label}</strong>
-                      <span className="key-meta">
-                        {key.lastUsedAt ? `Last used ${formatDate(key.lastUsedAt.slice(0, 10))}` : 'Not used yet'}
+            {linkedMethods.length > 0 && (
+              <div className="linked-list">
+                <h3>Linked methods</h3>
+                <ul>
+                  {linkedMethods.map((method) => (
+                    <li key={method.id} className="linked-item">
+                      <span className="linked-logo">
+                        <img src={providerLogo(method.provider)} alt="" />
                       </span>
-                    </div>
-                    <button type="button" className="delete-btn" onClick={() => handleDeleteKey(key.id)} aria-label="Delete key">×</button>
-                  </li>
-                ))}
-              </ul>
+                      <div className="linked-info">
+                        <strong>{method.provider}</strong>
+                        <span className="key-meta">
+                          +91 {method.phone}
+                          {method.upiId ? ` · ${method.upiId}` : ''}
+                          {method.bank ? ` · ${method.bank}` : ''}
+                        </span>
+                        <span className="sync-status">
+                          {method.lastSyncedAt
+                            ? `Last payment ${formatDate(method.lastSyncedAt.slice(0, 10))}`
+                            : 'Waiting for first payment'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="unlink-btn"
+                        onClick={() => handleUnlinkMethod(method.id)}
+                      >
+                        Unlink
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
 
             <form className="test-form" onSubmit={handleTestPayment}>
@@ -678,14 +910,57 @@ export default function App() {
             </form>
 
             <details className="forwarder-help">
-              <summary>How to connect PhonePe / Paytm / BHIM</summary>
+              <summary>Advanced: set up automatic SMS forwarding</summary>
               <ol>
                 <li>Install an Android SMS forwarder app (for example “SMS Forwarder”).</li>
-                <li>Create a key above and copy it.</li>
+                <li>Use the key from the linked method above.</li>
                 <li>Forward payment SMS to your app URL + <code className="inline-code">{INGEST_ENDPOINT}</code>.</li>
                 <li>Add header <code className="inline-code">x-api-key: YOUR_KEY</code> and send the message text in JSON as <code className="inline-code">{`{"text": "Rs.120 debited ... to SWIGGY"}`}</code>.</li>
                 <li>Payments appear here automatically. Direct bank/UPI API access needs a regulated backend integration.</li>
               </ol>
+
+              <div className="advanced-keys">
+                <p className="meta-label">Or create a standalone key</p>
+                <form className="key-form" onSubmit={handleCreateKey}>
+                  <label className="field">
+                    <span>Key label</span>
+                    <input
+                      type="text"
+                      value={keyLabel}
+                      onChange={(e) => setKeyLabel(e.target.value)}
+                      maxLength={60}
+                      placeholder="My phone"
+                    />
+                  </label>
+                  <button type="submit" className="secondary-btn">Create key</button>
+                </form>
+
+                {newIngestKey && (
+                  <div className="new-key-box">
+                    <p className="meta-label">New key (shown once)</p>
+                    <code className="key-value">{newIngestKey}</code>
+                    <button type="button" className="secondary-btn" onClick={copyKey}>
+                      {copied ? 'Copied!' : 'Copy key'}
+                    </button>
+                  </div>
+                )}
+
+                {ingestKeys.length > 0 && (
+                  <ul className="key-list">
+                    {ingestKeys.map((key) => (
+                      <li key={key.id} className="key-item">
+                        <div>
+                          <strong>{key.label}</strong>
+                          <span className="key-meta">
+                            {key.lastUsedAt ? `Last used ${formatDate(key.lastUsedAt.slice(0, 10))}` : 'Not used yet'}
+                          </span>
+                        </div>
+                        <button type="button" className="delete-btn" onClick={() => handleDeleteKey(key.id)} aria-label="Delete key">×</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </details>
           </section>
 
@@ -784,6 +1059,28 @@ export default function App() {
             </div>
           </section>
         </div>
+
+        <footer className="device-footer">
+          <div className="device-footer-text">
+            <strong>Use it on Android, iPhone, Mac &amp; laptop</strong>
+            <span>Open in any modern browser on Android, iOS/iPadOS, macOS, Windows, or Linux.</span>
+          </div>
+          <div className="device-footer-actions">
+            {installPrompt && !standaloneApp ? (
+              <button type="button" className="secondary-btn" onClick={handleInstall}>
+                Install app
+              </button>
+            ) : (
+              <span className="device-hint">
+                {standaloneApp
+                  ? 'Installed as an app'
+                  : iosDevice
+                    ? 'On iPhone: Share → Add to Home Screen'
+                    : 'Browser menu → Install app'}
+              </span>
+            )}
+          </div>
+        </footer>
       </main>
     </div>
   );

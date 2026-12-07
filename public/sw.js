@@ -1,5 +1,19 @@
-const CACHE_NAME = 'expense-tracker-v1';
-const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
+const CACHE_NAME = 'expense-tracker-v3';
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/favicon.svg',
+  '/icons/favicon-32.png',
+  '/icons/apple-touch-icon.png',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/manifest.webmanifest',
+  '/logos/phonepe.svg',
+  '/logos/paytm.svg',
+  '/logos/bhim.svg',
+  '/logos/google-pay.svg',
+  '/logos/bank.svg'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

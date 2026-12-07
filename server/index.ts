@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -17,6 +18,17 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(here, '..', 'dist');
 const PORT = Number(process.env.PORT ?? 4000);
+const HOST = process.env.HOST ?? '127.0.0.1';
+
+function lanAddresses(): string[] {
+  const addresses: string[] = [];
+  for (const list of Object.values(networkInterfaces())) {
+    for (const net of list ?? []) {
+      if (net.family === 'IPv4' && !net.internal) addresses.push(net.address);
+    }
+  }
+  return addresses;
+}
 const MAX_NOTE = 300;
 const MAX_TEXT = 2000;
 
@@ -109,7 +121,8 @@ app.post('/api/auth/signup', async (req, res) => {
     dailyBudget: 0,
     expenses: [],
     tokens: [{ tokenHash: hashToken(token), createdAt: new Date().toISOString() }],
-    ingestKeys: []
+    ingestKeys: [],
+    linkedMethods: []
   };
 
   await updateDb((db) => {
@@ -280,6 +293,82 @@ app.delete('/api/ingest-keys/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ---------------------------- Linked methods ----------------------------- */
+
+app.get('/api/linked-methods', async (req, res) => {
+  const user = await requireUser(req);
+  res.json({ methods: user.linkedMethods });
+});
+
+app.post('/api/linked-methods', async (req, res) => {
+  const user = await requireUser(req);
+  const body: unknown = req.body;
+  if (!isRecord(body)) throw new HttpError(400, 'Invalid request.');
+
+  const provider = cleanText(body.provider, 40);
+  if (!provider) throw new HttpError(400, 'Choose a payment app.');
+
+  const phone = cleanText(body.phone, 30).replace(/\D/g, '');
+  if (phone.length < 10 || phone.length > 15) {
+    throw new HttpError(400, 'Enter the mobile number linked to your bank.');
+  }
+
+  const upiId = cleanText(body.upiId, 120);
+  if (upiId && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(upiId)) {
+    throw new HttpError(400, 'Enter a valid UPI ID, like name@bank.');
+  }
+
+  const bank = cleanText(body.bank, 80);
+  const createdAt = new Date().toISOString();
+  const methodId = randomUUID();
+  const keyId = randomUUID();
+  const rawKey = createIngestKey();
+
+  const method = {
+    id: methodId,
+    provider,
+    phone,
+    upiId: upiId || undefined,
+    bank: bank || undefined,
+    createdAt,
+    ingestKeyId: keyId
+  };
+
+  await updateDb((db) => {
+    const target = db.users.find((u) => u.id === user.id);
+    if (!target) throw new HttpError(401, 'Please log in.');
+    target.linkedMethods.unshift(method);
+    target.ingestKeys.push({
+      id: keyId,
+      keyHash: hashToken(rawKey),
+      label: `${provider} · ${phone.slice(-4)}`,
+      createdAt
+    });
+  });
+
+  // The forwarding key is shown once so the user can connect SMS forwarding.
+  res.status(201).json({ method, key: rawKey });
+});
+
+app.delete('/api/linked-methods/:id', async (req, res) => {
+  const user = await requireUser(req);
+  const { id } = req.params;
+
+  await updateDb((db) => {
+    const target = db.users.find((u) => u.id === user.id);
+    if (!target) throw new HttpError(401, 'Please log in.');
+    const method = target.linkedMethods.find((m) => m.id === id);
+    if (!method) throw new HttpError(404, 'Linked method not found.');
+
+    target.linkedMethods = target.linkedMethods.filter((m) => m.id !== id);
+    if (method.ingestKeyId) {
+      target.ingestKeys = target.ingestKeys.filter((k) => k.id !== method.ingestKeyId);
+    }
+  });
+
+  res.json({ ok: true });
+});
+
 /* ----------------------------- Payment ingest ----------------------------- */
 
 async function ingestPayment(req: Request): Promise<{ expense: Expense; user: UserRecord }> {
@@ -333,8 +422,20 @@ async function ingestPayment(req: Request): Promise<{ expense: Expense; user: Us
   await updateDb((db) => {
     const target = db.users.find((u) => u.id === user!.id);
     if (!target) throw new HttpError(401, 'Invalid API key.');
+    const nowIso = new Date().toISOString();
+    let usedIngestKey = false;
     for (const key of target.ingestKeys) {
-      if (key.keyHash === hashToken(rawKey)) key.lastUsedAt = new Date().toISOString();
+      if (rawKey && key.keyHash === hashToken(rawKey)) {
+        usedIngestKey = true;
+        key.lastUsedAt = nowIso;
+        for (const method of target.linkedMethods) {
+          if (method.ingestKeyId === key.id) method.lastSyncedAt = nowIso;
+        }
+      }
+    }
+    // A test payment sent from the logged-in app keeps linked methods fresh.
+    if (!usedIngestKey) {
+      for (const method of target.linkedMethods) method.lastSyncedAt = nowIso;
     }
     target.expenses.unshift(expense);
   });
@@ -384,6 +485,11 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(status).json({ error: error instanceof Error ? error.message : 'Something went wrong.' });
 });
 
-app.listen(PORT, '127.0.0.1', () => {
+app.listen(PORT, HOST, () => {
   console.log(`[api] Expense Tracker backend running at http://127.0.0.1:${PORT}`);
+  if (HOST === '0.0.0.0') {
+    for (const address of lanAddresses()) {
+      console.log(`[api] On your phone (same Wi-Fi): http://${address}:${PORT}`);
+    }
+  }
 });

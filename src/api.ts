@@ -111,6 +111,37 @@ export async function deleteIngestKey(id: string) {
   return request<{ ok: true }>(`/api/ingest-keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+export interface LinkedMethod {
+  id: string;
+  provider: string;
+  phone: string;
+  upiId?: string;
+  bank?: string;
+  createdAt: string;
+  lastSyncedAt?: string;
+  ingestKeyId?: string;
+}
+
+export async function fetchLinkedMethods() {
+  return request<{ methods: LinkedMethod[] }>('/api/linked-methods');
+}
+
+export async function linkMethod(input: {
+  provider: string;
+  phone: string;
+  upiId?: string;
+  bank?: string;
+}) {
+  return request<{ method: LinkedMethod; key: string }>('/api/linked-methods', {
+    method: 'POST',
+    body: JSON.stringify(input)
+  });
+}
+
+export async function unlinkMethod(id: string) {
+  return request<{ ok: true }>(`/api/linked-methods/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export async function simulatePayment(input: {
   amount: number;
   note: string;

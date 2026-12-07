@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Expense } from '../shared/types';
+import type { Expense, LinkedMethod } from '../shared/types';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(here, '..', 'data');
@@ -30,6 +30,7 @@ export interface UserRecord {
   expenses: Expense[];
   tokens: TokenRecord[];
   ingestKeys: IngestKeyRecord[];
+  linkedMethods: LinkedMethod[];
 }
 
 interface Database {
@@ -94,6 +95,18 @@ function normalizeUser(value: unknown): UserRecord | null {
             typeof k.label === 'string' &&
             typeof k.createdAt === 'string'
         )
+      : [],
+    linkedMethods: Array.isArray(value.linkedMethods)
+      ? value.linkedMethods
+          .filter(
+            (m): m is LinkedMethod =>
+              isRecord(m) &&
+              typeof m.id === 'string' &&
+              typeof m.provider === 'string' &&
+              typeof m.phone === 'string' &&
+              typeof m.createdAt === 'string'
+          )
+          .map((m) => ({ ...m }))
       : []
   };
 }
