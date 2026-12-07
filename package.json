@@ -11,6 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
     "start:lan": "HOST=0.0.0.0 tsx server/index.ts",
+    "tunnel": "node scripts/public-link.mjs",
+    "start:public": "concurrently -k -n api,tunnel -c blue,magenta \"npm:start:lan\" \"npm:tunnel\"",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },

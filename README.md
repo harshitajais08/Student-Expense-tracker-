@@ -81,6 +81,25 @@ The terminal prints the exact **Network** / **On your phone** URL when it starts
 
 > This works in current Chrome, Safari, Edge, and Firefox. Very old browser versions are not supported because React 19 and Vite require a modern browser.
 
+## Open on your phone without Wi‑Fi (public link)
+
+A public tunnel lets your phone open the app over mobile data. Your computer must stay awake and the app must stay running.
+
+```bash
+npm run build
+npm run start:public
+```
+
+This starts the production app and a Cloudflare quick tunnel, then prints a public URL like:
+
+```text
+https://luxury-challenges-cio-propecia.trycloudflare.com
+```
+
+Open that HTTPS link on your phone — it works on mobile data, with the phone on any network. On macOS you can also double-click `start-public.command`. The first run downloads the small `cloudflared` helper into `.tools/`. The free tunnel URL changes when you restart it.
+
+> The tunnel is **public while it runs**. Keep the link private and press `Ctrl+C` when you are done. For a permanent link, deploy the app to a hosting provider with HTTPS.
+
 ## Phone / UPI auto-sync
 
 Direct bank/UPI provider APIs (PhonePe, Paytm, BHIM) require regulated integrations and user consent. This app provides a practical bridge:
