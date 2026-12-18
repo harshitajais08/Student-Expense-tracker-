@@ -18,7 +18,7 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(here, '..', 'dist');
 const PORT = Number(process.env.PORT ?? 4000);
-const HOST = process.env.HOST ?? '127.0.0.1';
+const HOST = process.env.HOST ?? '0.0.0.0';
 
 function lanAddresses(): string[] {
   const addresses: string[] = [];
